@@ -41,7 +41,15 @@ module.exports = async function handler(req, res) {
   if (req.method === "POST") {
     var body = req.body || {};
     if (body.data === undefined) { res.status(400).json({ error: "INVALID_INPUT" }); return; }
-    var nextRecord = Object.assign({}, found.record, { data: body.data });
+    // Preserve server-authoritative adminComments so a client saving workouts
+    // never accidentally wipes comments posted by the admin after the client's last fetch.
+    var mergedData = Object.assign({}, body.data);
+    if (found.record.data && found.record.data.adminComments !== undefined) {
+      mergedData.adminComments = found.record.data.adminComments;
+    } else if (mergedData.adminComments !== undefined && (!found.record.data || !found.record.data.adminComments)) {
+      delete mergedData.adminComments;
+    }
+    var nextRecord = Object.assign({}, found.record, { data: mergedData });
     try {
       var putResult = await updateRecord(pathname, nextRecord, body.etag);
       res.status(200).json({ ok: true, etag: putResult.etag });
@@ -49,7 +57,8 @@ module.exports = async function handler(req, res) {
       if (e instanceof BlobPreconditionFailedError) {
         res.status(409).json({ error: "CONFLICT" });
       } else {
-        res.status(500).json({ error: "SERVER_ERROR" });
+        console.error("data updateRecord failed:", e && e.code, e && e.message);
+        res.status(500).json({ error: "SERVER_ERROR", code: (e && e.code) || "DB_ERROR" });
       }
     }
     return;

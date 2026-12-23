@@ -1,4 +1,4 @@
-const { readRecord, updateRecord } = require("../lib/store");
+const { readRecord, updateRecord, BlobPreconditionFailedError } = require("../lib/store");
 const { verifyToken, getTokenFromRequest } = require("../lib/auth");
 const { applyCors } = require("../lib/cors");
 
@@ -29,11 +29,17 @@ module.exports = async function handler(req, res) {
   try {
     var recordObj = await readRecord(pathname);
     if (!recordObj) { res.status(404).json({ error: "NO_ACCOUNT" }); return; }
+    if (recordObj.record.tokenVersion !== payload.tv) { res.status(401).json({ error: "SESSION_REVOKED" }); return; }
 
     var nextRecord = Object.assign({}, recordObj.record, { fullName: fullName });
     var putResult = await updateRecord(pathname, nextRecord, recordObj.etag);
     res.status(200).json({ ok: true, etag: putResult.etag, fullName: fullName });
   } catch (e) {
-    res.status(500).json({ error: "SERVER_ERROR" });
+    if (e instanceof BlobPreconditionFailedError) {
+      res.status(409).json({ error: "CONFLICT" });
+    } else {
+      console.error("profile update failed:", e && e.code, e && e.message);
+      res.status(500).json({ error: "SERVER_ERROR", code: (e && e.code) || "DB_ERROR" });
+    }
   }
 };

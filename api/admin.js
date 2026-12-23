@@ -1,3 +1,4 @@
+const bcrypt = require("bcryptjs");
 const { readRecord, updateRecord, listAllRecords, BlobPreconditionFailedError } = require("../lib/store");
 const { verifyToken, getTokenFromRequest } = require("../lib/auth");
 const { applyCors } = require("../lib/cors");
@@ -59,9 +60,40 @@ module.exports = async function handler(req, res) {
     return;
   }
 
-  // POST /api/admin — save a comment on a user's exercise
+  // POST /api/admin — save/delete a comment OR reset a user's password
   if (req.method === "POST") {
     var body = req.body || {};
+
+    // Admin-only password reset (preserves all workout data and profile fields)
+    if (body.action === "reset-password") {
+      var resetPathname = body.userPathname;
+      var newPassword = body.newPassword;
+      if (!resetPathname || !newPassword || String(newPassword).length < 6) {
+        res.status(400).json({ error: "INVALID_INPUT" });
+        return;
+      }
+      try {
+        var resetTarget = await readRecord(resetPathname);
+        if (!resetTarget) { res.status(404).json({ error: "USER_NOT_FOUND" }); return; }
+        var newHash = await bcrypt.hash(String(newPassword), 10);
+        var nextTv = (typeof resetTarget.record.tokenVersion === "number" ? resetTarget.record.tokenVersion : 1) + 1;
+        var updatedRecord = Object.assign({}, resetTarget.record, {
+          passwordHash: newHash,
+          tokenVersion: nextTv
+        });
+        var resetResult = await updateRecord(resetPathname, updatedRecord, resetTarget.etag);
+        res.status(200).json({ ok: true, etag: resetResult.etag });
+      } catch (e) {
+        if (e instanceof BlobPreconditionFailedError) {
+          res.status(409).json({ error: "CONFLICT" });
+        } else {
+          console.error("admin reset-password failed:", e && e.code, e && e.message);
+          res.status(500).json({ error: "SERVER_ERROR", code: (e && e.code) || "DB_ERROR" });
+        }
+      }
+      return;
+    }
+
     var targetPathname = body.userPathname;
     var exerciseId = body.exerciseId;
     var commentText = body.commentText;
@@ -76,11 +108,15 @@ module.exports = async function handler(req, res) {
       if (!targetRecord) { res.status(404).json({ error: "USER_NOT_FOUND" }); return; }
 
       var nextData = Object.assign({}, targetRecord.record.data || {});
-      if (!nextData.adminComments) nextData.adminComments = {};
-      nextData.adminComments[exerciseId] = {
-        text: String(commentText),
-        timestamp: new Date().toISOString()
-      };
+      nextData.adminComments = Object.assign({}, nextData.adminComments || {});
+      if (String(commentText).trim() === "") {
+        delete nextData.adminComments[exerciseId];
+      } else {
+        nextData.adminComments[exerciseId] = {
+          text: String(commentText),
+          timestamp: new Date().toISOString()
+        };
+      }
 
       var nextRecord = Object.assign({}, targetRecord.record, { data: nextData });
       var putResult = await updateRecord(targetPathname, nextRecord, targetRecord.etag);

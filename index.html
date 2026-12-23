@@ -330,10 +330,6 @@
     render();
 
     try {
-      data = data || {};
-      data.avatar = nextAvatar;
-      persist(data);
-
       var res = await apiFetch("/api/profile", {
         method: "POST",
         headers: { "Content-Type": "application/json", "Authorization": "Bearer " + authToken },
@@ -341,9 +337,15 @@
       });
 
       if (res.ok) {
+        var profBody = await res.json().catch(function(){ return {}; });
+        if (profBody.etag) dataEtag = profBody.etag;
         displayName = nextName;
         try { localStorage.setItem(DISPLAY_NAME_KEY, displayName); } catch(e){}
         ui.profileSuccess = true;
+        if (data) {
+          var nextData = Object.assign({}, data, { avatar: nextAvatar });
+          await persist(nextData);
+        }
       } else {
         ui.profileError = "Failed to update profile name on server.";
       }
@@ -383,6 +385,7 @@
   async function showAdminPanel() {
     ui.stage = "admin";
     ui.adminLoading = true;
+    ui.adminError = null;
     ui.adminUsers = [];
     ui.adminSelectedUser = null;
     render();
@@ -393,8 +396,12 @@
       if (res.ok) {
         var body = await res.json();
         ui.adminUsers = body.users || [];
+      } else {
+        ui.adminError = "Failed to load users (HTTP " + res.status + ").";
       }
-    } catch(e) {}
+    } catch(e) {
+      ui.adminError = "Connection error loading users.";
+    }
     ui.adminLoading = false;
     render();
   }
@@ -407,8 +414,38 @@
   }
   window.selectAdminUser = selectAdminUser;
 
-  async function sendAdminComment(userPathname, exId, textOverride) {
-    var input = document.getElementById("admin-comment-input-" + exId);
+  async function adminResetPassword(userPathname) {
+    var input = document.getElementById("admin-reset-pw-input");
+    var newPassword = input ? input.value : "";
+    if (!newPassword || newPassword.length < 6) {
+      alert("Password must be at least 6 characters.");
+      return;
+    }
+    try {
+      var res = await apiFetch("/api/admin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + authToken },
+        body: JSON.stringify({
+          action: "reset-password",
+          userPathname: userPathname,
+          newPassword: newPassword
+        })
+      });
+      if (res.ok) {
+        if (input) input.value = "";
+        alert("Password reset successfully! All workout data and profile info were preserved.");
+      } else {
+        var errBody = await res.json().catch(function(){ return {}; });
+        alert("Failed to reset password: " + (errBody.error || res.status));
+      }
+    } catch(e) {
+      alert("Error resetting password.");
+    }
+  }
+  window.adminResetPassword = adminResetPassword;
+
+  async function sendAdminComment(userPathname, exId, textOverride, inputId) {
+    var input = document.getElementById(inputId || ("admin-comment-input-" + exId));
     var text = textOverride !== undefined ? textOverride : (input ? input.value : "");
     try {
       var res = await apiFetch("/api/admin", {
@@ -424,9 +461,13 @@
         var selectedUser = ui.adminUsers.find(function(u){ return u.pathname === userPathname; });
         if (selectedUser) {
           if (!selectedUser.data.adminComments) selectedUser.data.adminComments = {};
-          selectedUser.data.adminComments[exId] = { text: text, timestamp: new Date().toISOString() };
+          if (String(text).trim() === "") {
+            delete selectedUser.data.adminComments[exId];
+          } else {
+            selectedUser.data.adminComments[exId] = { text: text, timestamp: new Date().toISOString() };
+          }
         }
-        alert(text === "" ? "Comment deleted successfully!" : "Comment sent successfully!");
+        alert(String(text).trim() === "" ? "Comment deleted successfully!" : "Comment sent successfully!");
         render();
       } else {
         alert("Failed to send comment.");
@@ -449,12 +490,17 @@
       return html;
     }
 
+    if (ui.adminError) {
+      html += '<div class="card" style="padding: 20px; text-align:center; color: var(--danger); margin-top: 16px;">' + esc(ui.adminError) + '</div>';
+      return html;
+    }
+
     html += '<div class="row" style="margin-top: 16px;">';
     html += '<h2 style="font-size: 20px; font-weight: bold; color: var(--text);">Registered Users (' + ui.adminUsers.length + ')</h2>';
     html += '</div>';
 
     if (!ui.adminUsers.length) {
-      html += '<div class="card" style="padding: 20px; text-align:center;" class="muted">No registered users found.</div>';
+      html += '<div class="card muted" style="padding: 20px; text-align:center;">No registered users found.</div>';
       return html;
     }
 
@@ -480,11 +526,18 @@
       html += '<div style="margin-top: 24px; border-top: 2px solid var(--line); padding-top: 16px;">';
       html += '<h3 style="font-size: 18px; font-weight: bold; color: var(--text); margin-bottom: 12px;">Workout logs for: ' + esc(nameLabel) + '</h3>';
 
+      html += '<div class="card" style="padding: 12px; margin-bottom: 14px;">';
+      html += '<div style="font-weight: 600; font-size: 13px; color: var(--text); margin-bottom: 6px;">Reset Password (preserves all workout data)</div>';
+      html += '<div class="row" style="align-items: center;">';
+      html += '<input type="password" id="admin-reset-pw-input" placeholder="New password (min 6 chars)" style="flex:1; padding: 6px 10px; font-size: 13px;" autocomplete="new-password" />';
+      html += '<button class="btn-primary" style="padding: 7px 12px; font-size: 12px;" onclick="adminResetPassword(\'' + esc(selUser.pathname) + '\')">Reset Password</button>';
+      html += '</div></div>';
+
       var userLogs = (selUser.data && selUser.data.logs) || {};
       var dates = Object.keys(userLogs).sort(function(a,b){ return b.localeCompare(a); });
 
       if (!dates.length) {
-        html += '<div class="card" style="padding: 20px; text-align: center;" class="muted">This user has no logged workouts yet.</div>';
+        html += '<div class="card muted" style="padding: 20px; text-align: center;">This user has no logged workouts yet.</div>';
       } else {
         dates.forEach(function(dt) {
           html += '<div class="card" style="padding: 14px; margin-bottom: 12px;">';
@@ -524,12 +577,13 @@
               html += '</tbody></table>';
 
               var existingComment = (selUser.data.adminComments && selUser.data.adminComments[exId]) ? selUser.data.adminComments[exId].text : "";
+              var commentInputId = "admin-comment-input-" + dt + "-" + exId;
               html += '<div style="margin-top: 10px; display:flex; flex-direction:column; gap: 6px;">';
-              html += '<input type="text" id="admin-comment-input-' + exId + '" value="' + esc(existingComment) + '" placeholder="Leave a comment on this exercise..." style="width: 100%; padding: 6px; font-size: 13px;" />';
+              html += '<input type="text" id="' + esc(commentInputId) + '" value="' + esc(existingComment) + '" placeholder="Leave a comment on this exercise..." style="width: 100%; padding: 6px; font-size: 13px;" />';
               html += '<div style="display:flex; align-items:center; gap:8px;">';
-              html += '<button class="btn-primary" style="padding: 4px 10px; font-size: 12px;" onclick="sendAdminComment(\'' + selUser.pathname + '\', \'' + exId + '\')">Send Comment</button>';
+              html += '<button class="btn-primary" style="padding: 4px 10px; font-size: 12px;" onclick="sendAdminComment(\'' + esc(selUser.pathname) + '\', \'' + esc(exId) + '\', undefined, \'' + esc(commentInputId) + '\')">Send Comment</button>';
               if (existingComment && existingComment.trim()) {
-                html += '<button class="btn-ghost" style="padding: 4px 10px; font-size: 12px; color: var(--accent);" onclick="sendAdminComment(\'' + selUser.pathname + '\', \'' + exId + '\', \'\')">Delete Comment</button>';
+                html += '<button class="btn-ghost" style="padding: 4px 10px; font-size: 12px; color: var(--accent);" onclick="sendAdminComment(\'' + esc(selUser.pathname) + '\', \'' + esc(exId) + '\', \'\', \'' + esc(commentInputId) + '\')">Delete Comment</button>';
               }
               html += '</div>';
               html += '</div>';
@@ -1258,8 +1312,11 @@
         split: { days: parsed.split.days },
         logs: (parsed.logs && typeof parsed.logs === "object") ? parsed.logs : {},
         unit: (parsed.unit === "lb" ? "lb" : "kg"),
-        restDays: Array.isArray(parsed.restDays) ? parsed.restDays : []
+        restDays: Array.isArray(parsed.restDays) ? parsed.restDays : [],
+        exerciseUnits: (parsed.exerciseUnits && typeof parsed.exerciseUnits === "object") ? parsed.exerciseUnits : ((data && data.exerciseUnits) || {})
       };
+      if (parsed.avatar || (data && data.avatar)) next.avatar = parsed.avatar || data.avatar;
+      if (data && data.adminComments) next.adminComments = data.adminComments;
       ui.activeDayId = next.split.days[0] ? next.split.days[0].id : null;
       ui.editingSplit = false;
       ui.changingSplit = false;
@@ -1298,7 +1355,7 @@
     }
     var password = passwordInput ? passwordInput.value : "";
 
-    if (!identifier || !password || password.length < 6){
+    if (!identifier || !password || (ui.authMode === "signup" && password.length < 6)){
       ui.authError = T("errInvalidInput");
       render();
       return;
@@ -1328,6 +1385,7 @@
         else if (body.error === "NO_ACCOUNT") ui.authError = T("errNoAccount");
         else if (body.error === "WRONG_PASSWORD") ui.authError = T("errWrongPassword");
         else if (body.error === "INVALID_INPUT") ui.authError = T("errInvalidInput");
+        else if (body.error === "SERVER_ERROR") ui.authError = T("errGeneric") + (body.code ? " (" + body.code + ")" : "");
         else ui.authError = T("errGeneric");
         render();
         return;
@@ -1340,9 +1398,7 @@
       identity = { type: body.identifierType || identifierType, value: body.identifier || identifier };
       displayName = body.fullName || "";
       if (ui.authMode === "signup" && ui.selectedAvatar) {
-        data = data || {};
-        data.avatar = ui.selectedAvatar;
-        persist(data);
+        ui.pendingAvatar = ui.selectedAvatar;
       }
       try {
         localStorage.setItem(TOKEN_KEY, authToken);
@@ -1665,6 +1721,10 @@
       next.restDays = ui.restDays.slice();
     } else {
       next = { split: { days: ui.obDays }, logs: {}, unit: "kg", restDays: ui.restDays.slice() };
+      if (ui.pendingAvatar) {
+        next.avatar = ui.pendingAvatar;
+        ui.pendingAvatar = null;
+      }
     }
     ui.activeDayId = ui.obDays[0] ? ui.obDays[0].id : null;
     ui.changingSplit = false;

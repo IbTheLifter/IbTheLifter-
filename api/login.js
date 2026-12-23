@@ -18,16 +18,25 @@ module.exports = async function handler(req, res) {
   }
 
   var normalized = normalizeIdentifier(identifierType, identifier);
+  if (!normalized || (identifierType === "email" && normalized.indexOf("@") === -1)) {
+    res.status(400).json({ error: "INVALID_INPUT" });
+    return;
+  }
   var pathname = pathnameFor(normalized);
 
   var found;
   try {
     found = await readRecord(pathname);
   } catch (e) {
-    res.status(500).json({ error: "SERVER_ERROR" });
+    console.error("login readRecord failed:", e && e.code, e && e.message);
+    res.status(500).json({ error: "SERVER_ERROR", code: (e && e.code) || "DB_ERROR" });
     return;
   }
   if (!found) { res.status(404).json({ error: "NO_ACCOUNT" }); return; }
+  if (!found.record || typeof found.record.passwordHash !== "string") {
+    res.status(500).json({ error: "SERVER_ERROR", code: "CORRUPT_RECORD" });
+    return;
+  }
 
   var match = await bcrypt.compare(String(password), found.record.passwordHash);
   if (!match) { res.status(401).json({ error: "WRONG_PASSWORD" }); return; }
@@ -50,7 +59,8 @@ module.exports = async function handler(req, res) {
     } catch (e) { /* non-critical - next login will retry */ }
   }
 
-  var token = signToken({ sub: pathname, tv: found.record.tokenVersion });
+  var tokenVersion = typeof found.record.tokenVersion === "number" ? found.record.tokenVersion : 1;
+  var token = signToken({ sub: pathname, tv: tokenVersion });
   res.status(200).json({
     token: token,
     data: found.record.data,

@@ -1,5 +1,5 @@
 const bcrypt = require("bcryptjs");
-const { pathnameFor, normalizeIdentifier, createRecord } = require("../lib/store");
+const { pathnameFor, normalizeIdentifier, createRecord, AccountExistsError } = require("../lib/store");
 const { signToken } = require("../lib/auth");
 const { applyCors } = require("../lib/cors");
 
@@ -19,6 +19,10 @@ module.exports = async function handler(req, res) {
   }
 
   var normalized = normalizeIdentifier(identifierType, identifier);
+  if (!normalized || (identifierType === "email" && normalized.indexOf("@") === -1)) {
+    res.status(400).json({ error: "INVALID_INPUT" });
+    return;
+  }
   var pathname = pathnameFor(normalized);
   var passwordHash = await bcrypt.hash(String(password), 10);
   var record = {
@@ -35,7 +39,12 @@ module.exports = async function handler(req, res) {
   try {
     putResult = await createRecord(pathname, record);
   } catch (e) {
-    res.status(409).json({ error: "ACCOUNT_EXISTS" });
+    if (e instanceof AccountExistsError) {
+      res.status(409).json({ error: "ACCOUNT_EXISTS" });
+      return;
+    }
+    console.error("signup createRecord failed:", e && e.code, e && e.message);
+    res.status(500).json({ error: "SERVER_ERROR", code: (e && e.code) || "DB_ERROR" });
     return;
   }
 
