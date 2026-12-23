@@ -1982,7 +1982,7 @@
     return '<button class="btn-ghost" onclick="toggleLang()">' + (lang === "en" ? "AR / العربية" : "EN / English") + '</button>';
   }
   function brandHtml(){
-    var name = displayName || "IBTHELIFTER";
+    var name = identity ? (displayName || identity.value) : "IBTHELIFTER";
     var defaultLogoUrl = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/4gHYSUNDX1BST0ZJTEUAAQEAAAHIbGNtcwIQAABtbnRyUkdCIFhZWiAH4gADABQACQAOAB1hY3NwTVNGVAAAAABzYXdzY3RybAAAAAAAAAAAAAAAAAAA9tYAAQAAAADTLWhhbmSdkQA9QICwPUB0LIGepSKOAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlkZXNjAAAA8AAAABxjcHJ0AAABDAAAAAx3dHB0AAABGAAAABRyWFlaAAABLAAAABRnWFlaAAABQAAAABRiWFlaAAABVAAAABRyVFJDAAABaAAAAGBnVFJDAAABaAAAAGBiVFJDAAABaAAAAGBkZXNjAAAAAAAAAAV1UkdCAAAAAAAAAAAAAAAAdGV4dAAAAABDQzAAWFlaIAAAAAAAAPNUAAEAAAABFslYWVogAAAAAAAAb6AAADjyAAADj1hZWiAAAAAAAABilgAAt4kAABjaWFlaIAAAAAAAACSgAAAPhQAAtsRjdXJ2AAAAAAAAACoAAAB8APgBnAJ1A4MEyQZOCBIKGAxiDvQRzxT2GGocLiBDJKwpai5+M+s5sz/WRldNNlR2XBdkHWyGdVZ+jYgskjacq6eMstu+mcrH12Xkd/H5////2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0dHx8fExciJCIeJBweHx7/2wBDAQUFBQcGBw4ICA4eFBEUHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh7/wAARCAQABAADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oATAMBAAIRAxEAPwD5SooorrMQooooAKKKKACiiigAooopgFFFFIAooooAKILk";
     var avatarColors = {
       chest: "#ff4a4a",
@@ -1997,8 +1997,14 @@
     if (data && data.avatar) {
       avatarContent = renderAvatarSvg(data.avatar, avatarColors[data.avatar] || "#4caf50");
     } else if (identity && identity.type === 'email') {
-      var emailHash = md5(identity.value.trim().toLowerCase());
-      avatarContent = '<img class="brand-logo" src="https://www.gravatar.com/avatar/' + emailHash + '?d=identicon" alt="Profile">';
+      var initials = getInitials(displayName || identity.value);
+      var bgColor = getAvatarColor(identity.value);
+      avatarContent = '<img class="brand-logo" src="' + gravatarUrl(identity.value) + '" alt="Profile" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'inline-flex\';">' +
+        '<span class="brand-logo" style="display:none;align-items:center;justify-content:center;background:' + bgColor + ';color:#fff;font-weight:700;font-size:14px;">' + esc(initials) + '</span>';
+    } else if (identity) {
+      var phoneInitials = getInitials(displayName || identity.value);
+      var phoneBg = getAvatarColor(identity.value);
+      avatarContent = '<span class="brand-logo" style="display:inline-flex;align-items:center;justify-content:center;background:' + phoneBg + ';color:#fff;font-weight:700;font-size:14px;">' + esc(phoneInitials) + '</span>';
     } else {
       avatarContent = '<img class="brand-logo" src="' + defaultLogoUrl + '" alt="Profile">';
     }
@@ -2009,10 +2015,6 @@
   function render(){
     if (ui.stage === "loading"){
       app.innerHTML = '<div class="sub">' + T("loading") + '</div>';
-      return;
-    }
-    if (ui.stage === "admin") {
-      app.innerHTML = renderAdminPanel();
       return;
     }
     if (ui.stage === "admin") {
@@ -2521,6 +2523,8 @@
       storedToken = localStorage.getItem(TOKEN_KEY);
       var storedIdentity = localStorage.getItem(IDENTITY_KEY);
       if (storedIdentity) identity = JSON.parse(storedIdentity);
+      var storedName = localStorage.getItem(DISPLAY_NAME_KEY);
+      if (storedName) displayName = storedName;
     } catch(e){}
 
     if (storedToken){
